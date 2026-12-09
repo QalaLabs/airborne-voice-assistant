@@ -84,10 +84,10 @@ AIRBORNE_KNOWLEDGE_BASE = [
             "- NIOS (Open Schooling): 100% accepted by DGCA. Students from Commerce or Arts streams can clear Physics and Maths on-demand via NIOS to qualify.\n"
             "- Minimum Age: 17 years to begin ground school; 18 years for DGCA CPL license issuance.\n"
             "- DGCA Medical Process:\n"
-            "  * Step 1: DGCA Class 2 Medical Examination conducted by any DGCA-empanelled civil medical examiner (Cost ~Rs. 5,000-Rs. 8,000).\n"
+            "  * Step 1: DGCA Class 2 Medical Examination conducted by Airborne's DGCA-empanelled doctors (Cost ~Rs. 5,000-Rs. 8,000), with full documentation support from our team.\n"
             "  * Step 2: PMR (Permanent Medical Record) number generated on eGCA portal.\n"
-            "  * Step 3: DGCA Class 1 Medical Examination conducted at designated Indian Air Force (IAF) or civil aviation medical centres.\n"
-            "- Eyesight & Spectacles: Wearing glasses is 100% permitted by DGCA as long as distance vision is correctable to 6/6 with lenses and no color blindness exists."
+            "  * Step 3: DGCA Class 1 Medical Examination conducted at official DGCA or designated Indian Air Force (IAF) medical centres.\n"
+            "- Eyesight & Spectacles (only state if asked): Wearing glasses is 100% permitted by DGCA as long as distance vision is correctable to 6/6 (6/6 with glasses is valid)."
         )
     },
     {
@@ -273,7 +273,7 @@ AIRBORNE_KNOWLEDGE_BASE = [
             "2. 'Someone is offering CPL for 15-20 Lakhs or in 4 months!'\n"
             "   -> MISLEADING TRAP. Fact: DGCA mandates 200 flying hours (fuel + aircraft costs ~Rs. 45-50L) + ground school (Rs. 2.7L). Total realistic cost in India is Rs. 55-65 Lakhs over 12-18 months. Anyone claiming 15-20 Lakhs is quoting ground school only or hiding flying fees.\n"
             "3. 'Can I skip Class 2 medical and go straight to Class 1?'\n"
-            "   -> WRONG INFO. Fact: DGCA rule requires Class 2 medical first with a civil examiner to generate your PMR on eGCA, before Class 1 at IAF/civil centers.\n"
+            "   -> WRONG INFO. Fact: DGCA rule requires Class 2 medical first with Airborne's empanelled doctor to generate your PMR on eGCA, followed by Class 1 at an official DGCA or IAF centre.\n"
             "4. 'I am Arts/Commerce student, can I become a commercial pilot?'\n"
             "   -> Fact: Absolutely YES. You clear Physics and Maths on-demand through NIOS open schooling, which DGCA accepts 100%.\n"
             "5. 'Can I buy or fudge flying hours?'\n"

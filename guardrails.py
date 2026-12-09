@@ -35,6 +35,20 @@ AUDIBILITY_RESPONSE_HINDI = "Kya aap mujhe sun pa rahe hain?"
 AUDIBILITY_RESPONSE_ENGLISH = "Can you hear me?"
 AUDIBILITY_GUARDRAIL_RESPONSE = AUDIBILITY_RESPONSE_HINDI
 
+# Canonical medical & eyesight formulations (authoritative, compassionate, crisp)
+MEDICAL_RESPONSE_HINGLISH = (
+    "Pehle aapka Class 2 medical hoga with Airborne's empanelled doctor. "
+    "Phir Class 1 aap official DGCA ya IAF centre par denge, aur documentation ke liye humari team aapko guide karegi. "
+    "So, have you taken your test, or are you ready to get your medicals done?"
+)
+MEDICAL_RESPONSE_ENGLISH = (
+    "Pilot medicals follow a structured two-step process: first is your Class 2 with Airborne's empanelled doctor, "
+    "followed by Class 1 at an official DGCA or IAF centre. Our team guides you through all documentation. "
+    "Have you taken your test, or are you ready to get your medicals done?"
+)
+EYESIGHT_RESPONSE_HINGLISH = "Specs allowed hain. 6/6 with glasses valid hai."
+EYESIGHT_RESPONSE_ENGLISH = "Glasses are allowed; 6/6 with correction is valid."
+
 # Global in-memory session tracking for hello count and language per phone
 _phone_hello_tracker: Dict[str, int] = {}
 _phone_language_tracker: Dict[str, str] = {}
@@ -239,13 +253,19 @@ def check_audibility_guardrail_with_lang(
         target_lang = _phone_language_tracker[phone]
     elif history:
         for msg in reversed(history):
-            if msg.get("role") == "user":
-                c = msg.get("content", "")
-                d_lang, _, _ = detect_language_adaptation(c)
+            role = msg.get("role") if isinstance(msg, dict) else getattr(msg, "role", None)
+            if role == "user":
+                if isinstance(msg, dict):
+                    c = msg.get("content", "")
+                else:
+                    c = getattr(msg, "content", "") or " ".join(
+                        getattr(p, "text", "") or "" for p in (getattr(msg, "parts", None) or [])
+                    )
+                d_lang, _, _ = detect_language_adaptation(str(c))
                 if d_lang in ("HINDI", "HINGLISH"):
                     target_lang = "HINDI"
                     break
-                elif d_lang == "ENGLISH" and len(c.split()) > 2:
+                elif d_lang == "ENGLISH" and len(str(c).split()) > 2:
                     target_lang = "ENGLISH"
                     break
 
@@ -301,8 +321,15 @@ def check_audibility_guardrail_with_lang(
         prior_hellos = 0
         if history:
             for msg in history:
-                if msg.get("role") == "user":
-                    prev_c = (msg.get("content") or "").strip().lower()
+                role = msg.get("role") if isinstance(msg, dict) else getattr(msg, "role", None)
+                if role == "user":
+                    if isinstance(msg, dict):
+                        raw_c = msg.get("content") or ""
+                    else:
+                        raw_c = getattr(msg, "content", None) or " ".join(
+                            getattr(p, "text", "") or "" for p in (getattr(msg, "parts", None) or [])
+                        )
+                    prev_c = str(raw_c).strip().lower()
                     if HELLO_ONLY_REGEX.match(prev_c):
                         prior_hellos += 1
 
@@ -440,6 +467,50 @@ def detect_language_adaptation(caller_input: str, phone: str = "") -> Tuple[str,
     return detected, enforced, directive
 
 
+EYESIGHT_TOPIC_PATTERN = re.compile(
+    r"\b(eyesight|eye\s*sight|specs|spectacles|glasses|chashma|chasma|vision|myopia|hypermetropia|astigmatism|6/6|lens|lenses)\b",
+    re.IGNORECASE,
+)
+MEDICAL_TOPIC_PATTERN = re.compile(
+    r"\b(medical|medicals|class\s*1|class\s*2|fitness|pmr|egca\s*medical|afcme|iam)\b",
+    re.IGNORECASE,
+)
+
+
+def detect_topic_directive(caller_input: str, enforced_lang: str) -> Tuple[str, str]:
+    """
+    Returns (topic_name, precision_directive) to guide the LLM on strict
+    canonical phrasing, factual accuracy, and turn conciseness without
+    blocking contextual adaptation.
+    """
+    text = (caller_input or "").strip()
+    use_hinglish = enforced_lang in ("HINDI", "HINGLISH")
+
+    if EYESIGHT_TOPIC_PATTERN.search(text):
+        exact = EYESIGHT_RESPONSE_HINGLISH if use_hinglish else EYESIGHT_RESPONSE_ENGLISH
+        return (
+            "EYESIGHT",
+            f"TOPIC PRECISION GUARDRAIL (EYESIGHT): Reply strictly in <= 50 characters using: \"{exact}\" "
+            "Do NOT add extra remarks or filler.",
+        )
+
+    if MEDICAL_TOPIC_PATTERN.search(text):
+        exact = MEDICAL_RESPONSE_HINGLISH if use_hinglish else MEDICAL_RESPONSE_ENGLISH
+        return (
+            "MEDICALS",
+            f"TOPIC PRECISION GUARDRAIL (DGCA MEDICALS): Deliver this exact authoritative, compassionate structure: \"{exact}\" "
+            "Key facts: Class 2 first with Airborne's empanelled doctor -> Class 1 at official DGCA or IAF centre -> team guides on documentation. "
+            "Adapt the closing question ONLY if the caller already said they cleared Class 2. "
+            "NEVER make unprompted comments about eyesight or spectacles.",
+        )
+
+    return (
+        "GENERAL",
+        "CONCISENESS & ACCURACY GUARDRAIL: Answer the caller's exact question first in 1-2 crisp spoken sentences "
+        "(under 30 words / 180 characters) using verified DGCA/Airborne facts only, and end with one natural follow-up if helpful.",
+    )
+
+
 def evaluate_all_guardrails(
     caller_input: str,
     phone: str = "",
@@ -485,11 +556,13 @@ def evaluate_all_guardrails(
         meta["action"] = "IMMEDIATE_RESPONSE"
         return visit_resp, "ENGLISH", meta
 
-    # 4. Language Adaptation Guardrail
+    # 4. Language Adaptation & Topic Precision Guardrails
     detected_lang, enforced_lang, directive = detect_language_adaptation(caller_input, phone=phone)
+    topic_name, topic_directive = detect_topic_directive(caller_input, enforced_lang)
     meta["guardrail"] = "LANGUAGE_ADAPTATION"
     meta["detected_language"] = detected_lang
     meta["enforced_language"] = enforced_lang
-    meta["directive"] = directive
+    meta["topic"] = topic_name
+    meta["directive"] = f"{directive}\n{topic_directive}"
 
     return None, enforced_lang, meta

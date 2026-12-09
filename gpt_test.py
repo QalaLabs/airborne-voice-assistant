@@ -50,8 +50,9 @@ def chat_with_gemini(prompt: str, history: list = None, system_prompt: str = "",
     })
     
     generation_config = {
-        "maxOutputTokens": 400 if json_mode else 120,
-        "temperature": 0.2 if json_mode else 0.4
+        "maxOutputTokens": 600 if json_mode else 150,
+        "temperature": 0.2 if json_mode else 0.4,
+        "thinkingConfig": {"thinkingBudget": 0}
     }
     if json_mode:
         generation_config["responseMimeType"] = "application/json"
@@ -70,7 +71,10 @@ def chat_with_gemini(prompt: str, history: list = None, system_prompt: str = "",
     for candidate_model in models_to_try:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{candidate_model}:generateContent"
         try:
-            response = _gemini_session.post(url, json=payload, headers=headers, timeout=5)
+            response = _gemini_session.post(url, json=payload, headers=headers, timeout=8)
+            if response.status_code == 400 and "thinkingConfig" in payload["generationConfig"]:
+                retry_payload = {**payload, "generationConfig": {k: v for k, v in generation_config.items() if k != "thinkingConfig"}}
+                response = _gemini_session.post(url, json=retry_payload, headers=headers, timeout=8)
             if response.status_code in [500, 503, 429]:
                 print(f"Gemini {candidate_model} returned {response.status_code}. Trying next model...")
                 continue
@@ -121,12 +125,15 @@ def chat_with_vertex_ai(prompt: str, history: list = None, system_prompt: str = 
         )
     )
     
-    config_params = types.GenerateContentConfig(
-        system_instruction=system_prompt if system_prompt else None,
-        temperature=0.2 if json_mode else 0.4,
-        max_output_tokens=400 if json_mode else 120,
-        response_mime_type="application/json" if json_mode else None
-    )
+    cfg_kwargs = {
+        "system_instruction": system_prompt if system_prompt else None,
+        "temperature": 0.2 if json_mode else 0.4,
+        "max_output_tokens": 600 if json_mode else 150,
+        "response_mime_type": "application/json" if json_mode else None,
+    }
+    if hasattr(types, "ThinkingConfig"):
+        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+    config_params = types.GenerateContentConfig(**cfg_kwargs)
     vertex_model = getattr(config, "GEMINI_MODEL", None) or "gemini-3.8-flash"
     resp = genai_client.models.generate_content(
         model=vertex_model,
@@ -189,6 +196,14 @@ def chat_with_gpt(prompt: str, history: list = None, system_prompt: str = "", js
         return (
             "Thank you for asking. Our DGCA CPL Ground Classes fee is Rs. 2,70,000, covering all 5 DGCA papers "
             "plus RTR prep. Classes are mentored directly by Captain Navrang Singh with a batch size of maximum 25 students."
+        )
+    elif any(w in prompt_lower for w in ["eyesight", "specs", "spectacles", "glasses", "chashma", "vision"]):
+        return "Glasses are allowed; 6/6 with correction is valid."
+    elif any(w in prompt_lower for w in ["medical", "medicals", "class 1", "class 2", "fitness"]):
+        return (
+            "Pilot medicals follow a structured two-step process: first is your Class 2 with Airborne's empanelled doctor, "
+            "followed by Class 1 at an official DGCA or IAF centre. Our team guides you through all documentation. "
+            "Have you taken your test, or are you ready to get your medicals done?"
         )
     elif any(w in prompt_lower for w in ["eligibility", "qualification", "12th", "nios", "maths", "physics", "age"]):
         return (

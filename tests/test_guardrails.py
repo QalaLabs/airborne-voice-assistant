@@ -143,10 +143,50 @@ def test_placeholder_sanitization():
     assert "not sure yet" not in greeting.lower()
     assert "about pilot training" in greeting
 
+def test_topic_directives_medical_and_eyesight():
+    # Eyesight query in Hinglish -> enforces <= 50 char Hinglish canonical wording
+    override, enforced, meta = guardrails.evaluate_all_guardrails("Kya specs allowed hai pilot ke liye?", phone="+919999999999")
+    assert override is None
+    assert meta.get("topic") == "EYESIGHT"
+    assert len(guardrails.EYESIGHT_RESPONSE_HINGLISH) <= 50
+    assert len(guardrails.EYESIGHT_RESPONSE_ENGLISH) <= 50
+    assert guardrails.EYESIGHT_RESPONSE_HINGLISH in meta["directive"]
+
+    # Eyesight query in English -> enforces <= 50 char English canonical wording
+    override_en, enforced_en, meta_en = guardrails.evaluate_all_guardrails("I have glasses, is eyesight an issue?", phone="+919999999999")
+    assert override_en is None
+    assert meta_en.get("topic") == "EYESIGHT"
+    assert guardrails.EYESIGHT_RESPONSE_ENGLISH in meta_en["directive"]
+
+    # Medical query in Hinglish -> enforces Airborne's empanelled doctor + official DGCA/IAF centre + team documentation
+    override_m, enforced_m, meta_m = guardrails.evaluate_all_guardrails("Pilot medicals kaise hote hain?", phone="+919999999999")
+    assert override_m is None
+    assert meta_m.get("topic") == "MEDICALS"
+    assert "Airborne's empanelled doctor" in meta_m["directive"]
+    assert "official DGCA ya IAF centre" in meta_m["directive"]
+    assert "NEVER make unprompted comments about eyesight" in meta_m["directive"]
+
+
+def test_content_object_message_extraction():
+    from types import SimpleNamespace
+    content_obj = SimpleNamespace(role="user", parts=[SimpleNamespace(text="Hello")])
+    guardrails.reset_phone_session("+919333333333")
+    resp, lang = guardrails.check_audibility_guardrail_with_lang(
+        "Hello",
+        phone="+919333333333",
+        history=[content_obj, SimpleNamespace(role="model", parts=[SimpleNamespace(text="Hi")])],
+        preferred_language="Hindi",
+    )
+    assert resp == "Kya aap mujhe sun pa rahe hain?"
+    assert lang == "HINDI"
+
+
 if __name__ == "__main__":
     test_identity_guardrail()
     test_campus_visit_guardrail()
     test_language_adaptation()
     test_evaluate_all_guardrails()
     test_placeholder_sanitization()
+    test_topic_directives_medical_and_eyesight()
+    test_content_object_message_extraction()
     print("\n✅ ALL GUARDRAIL & TELEMETRY TESTS PASSED SUCCESSFULLY!")

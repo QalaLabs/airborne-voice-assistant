@@ -1,6 +1,54 @@
 import os
+import base64
 import requests
 import config
+
+def send_interakt_template(
+    phone: str, 
+    template_name: str, 
+    body_values: list = None, 
+    language_code: str = "en"
+) -> bool:
+    """
+    Sends a WhatsApp template message using the official Interakt API.
+    Docs: https://api.interakt.ai/v1/public/message/
+    """
+    api_key = getattr(config, "INTERAKT_API_KEY", "") or os.environ.get("INTERAKT_API_KEY", "")
+    if not api_key:
+        return False
+
+    clean_digits = "".join(filter(str.isdigit, phone))
+    country_code = "+91"
+    phone_number = clean_digits[-10:] if len(clean_digits) >= 10 else clean_digits
+
+    auth_str = base64.b64encode(f"{api_key}:".encode()).decode()
+    headers = {
+        "Authorization": f"Basic {auth_str}",
+        "Content-Type": "application/json"
+    }
+
+    payload = {
+        "countryCode": country_code,
+        "phoneNumber": phone_number,
+        "type": "Template",
+        "template": {
+            "name": template_name,
+            "languageCode": language_code,
+            "bodyValues": [str(v) for v in (body_values or [])]
+        }
+    }
+
+    try:
+        resp = requests.post("https://api.interakt.ai/v1/public/message/", json=payload, headers=headers, timeout=10)
+        if resp.status_code in [200, 201]:
+            print(f"Interakt API: Successfully sent template '{template_name}' to {country_code}{phone_number}.")
+            return True
+        else:
+            print(f"Interakt API Error ({resp.status_code}): {resp.text}")
+            return False
+    except Exception as e:
+        print(f"Interakt API Exception: {e}")
+        return False
 
 def send_whatsapp_message(
     phone: str, 
@@ -11,13 +59,29 @@ def send_whatsapp_message(
 ) -> bool:
     """
     Helper to send a WhatsApp message using configured provider:
-    - Meta WhatsApp Business Cloud API (supports both template-based campaigns & session text)
-    - Custom Webhook API (if WHATSAPP_API_URL is set)
-    - Mock fallback log
+    1. Interakt API (official WhatsApp BSP for Airborne Aviation Academy)
+    2. Meta WhatsApp Business Cloud API
+    3. Custom Webhook API (if WHATSAPP_API_URL is set)
+    4. Mock fallback log
     """
     clean_phone = phone.replace("+", "").replace(" ", "").replace("-", "")
     
-    # 1. Meta WhatsApp Business Cloud API Integration
+    # Extract body values from template_components if present
+    body_values = []
+    if template_components:
+        for comp in template_components:
+            if isinstance(comp, dict) and comp.get("type") == "body":
+                for param in comp.get("parameters", []):
+                    if isinstance(param, dict) and "text" in param:
+                        body_values.append(param["text"])
+
+    # 1. Interakt API (Primary BSP for Airborne Aviation Academy)
+    if template_name and getattr(config, "INTERAKT_API_KEY", None):
+        success = send_interakt_template(phone, template_name, body_values=body_values, language_code=language_code)
+        if success:
+            return True
+
+    # 2. Meta WhatsApp Business Cloud API Integration
     if config.WHATSAPP_PHONE_NUMBER_ID and config.WHATSAPP_API_KEY:
         url = f"https://graph.facebook.com/v18.0/{config.WHATSAPP_PHONE_NUMBER_ID}/messages"
         headers = {
@@ -129,6 +193,37 @@ def trigger_dropoff_recovery(phone: str, lead_name: str = "Future Pilot", is_web
         phone, 
         message=message, 
         template_name="airborne_call_recovery" if is_webinar else "airborne_dropoff_recovery",
+        template_components=template_components
+    )
+
+def trigger_reconnect_unanswered_recovery(phone: str, lead_name: str = "there", course_name: str = "Commercial Pilot License (CPL)"):
+    """
+    Triggered ONLY when an auto-callback is NOT picked up by the candidate after a mid-call disconnect or early drop.
+    Dispatches the official Interakt template 'airborne_call_reconnect' (or fallback 'airborne_dropoff_recovery').
+    """
+    clean_name = lead_name if lead_name and lead_name not in ["Inbound Caller", "Candidate", "Future Pilot", "there"] else "there"
+    course_name = course_name or "Commercial Pilot License (CPL)"
+
+    message = (
+        f"Hi {clean_name}, our call just got disconnected while speaking with Captain Navrang. "
+        f"We tried calling you back from 07948568600. If you missed it, please feel free to reply right here "
+        f"with any questions regarding {course_name}! Looking forward to guiding your aviation journey! ✈️"
+    )
+
+    template_components = [
+        {
+            "type": "body",
+            "parameters": [
+                {"type": "text", "text": clean_name},
+                {"type": "text", "text": course_name}
+            ]
+        }
+    ]
+
+    return send_whatsapp_message(
+        phone,
+        message=message,
+        template_name="airborne_call_reconnect",
         template_components=template_components
     )
 

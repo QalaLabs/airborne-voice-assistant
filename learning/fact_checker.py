@@ -15,8 +15,8 @@ FACTUAL_RULES = [
         "violation_regex": r"\b(?:any\s+(?:local\s+)?(?:hospital|clinic|doctor)|nearby\s+clinic)\b",
         "context_trigger": r"\b(?:class\s*1|medical)\b",
         "critic_reasoning": "DGCA Class 1 medicals are strictly conducted at DGCA-authorized centers (such as IAM Bengaluru, AFCME New Delhi, or empanelled centers), not random private hospitals.",
-        "suggested_correction": "Inform the student that Class 2 medical is done first by a DGCA-empanelled examiner, followed by Class 1 at designated DGCA centers.",
-        "negative_constraint": "NEVER state that DGCA Class 1 medicals can be performed at any local clinic or general hospital. Always state Class 2 must come first, followed by DGCA-authorized centers."
+        "suggested_correction": "Inform the student that Class 2 medical is done first with Airborne's empanelled doctor, followed by Class 1 at official DGCA or IAF centres.",
+        "negative_constraint": "NEVER state that DGCA Class 1 medicals can be performed at any local clinic or general hospital. Always state Class 2 must come first with Airborne's empanelled doctor, followed by official DGCA or IAF centres."
     },
     {
         "id": "RULE_ELIGIBILITY_MATH_PHYSICS",
