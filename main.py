@@ -250,6 +250,16 @@ def format_lead_date(dt) -> str:
 
 
 
+@app.get("/health")
+
+async def health_check():
+
+    """Lightweight health probe endpoint for Cloud Run and uptime monitoring."""
+
+    return JSONResponse({"status": "ok", "service": "airborne-voice-assistant", "online": True})
+
+
+
 @app.get("/")
 
 async def root_status(request: Request):
@@ -608,7 +618,12 @@ async def new_lead_webhook(request: Request):
 
         call_objective = data.get("call_objective") or data.get("objective")
 
-        source_tag = str(data.get("source") or data.get("campaign") or data.get("form") or "").lower()
+        import webinar_policy
+        is_webinar = webinar_policy.is_webinar_lead(data)
+        webinar_mode = webinar_policy.webinar_mode() if is_webinar else "normal"
+        source_tag = "webinar" if is_webinar else str(data.get("source") or data.get("campaign") or data.get("form") or "").lower()
+        if webinar_mode == "script":
+            call_objective = webinar_policy.WEBINAR_SCRIPT_OBJECTIVE
         if "webinar" in source_tag or "webinar" in str(course).lower():
             if "webinar" not in str(course).lower():
                 course = "Parents' Webinar: Pilot Career"
@@ -625,7 +640,18 @@ async def new_lead_webhook(request: Request):
 
             return {"status": "error", "message": "Phone number is required."}
 
-            
+        if webinar_mode == "skip":
+            # Webinar registrants must not get the general admission AI call.
+            lead = supabase_client.save_lead(name, phone, email, course, status="Cold")
+            print(f"Webinar lead {phone}: AI admission call skipped (WEBINAR_AI_CALL_MODE=skip).")
+            return {
+                "status": "success",
+                "message": "Webinar lead registered. AI admission call intentionally skipped.",
+                "dispatch_status": "skipped_webinar",
+                "lead_id": lead.get("id") if lead else None,
+            }
+
+
 
         # Register in PreCallManager for zero-latency prompt compilation & 0ms audio pre-warm
 
@@ -661,22 +687,16 @@ async def new_lead_webhook(request: Request):
 
         
 
-        # Schedule outbound call within 2 minutes (120 seconds)
-
-        scheduler.schedule_outbound_call(name, phone, delay_seconds=120)
-
-        
+        # Instant outbound dispatch within TRAI calling hours (09:00 - 21:00 IST) and concurrency capacity
+        precall_dict = dossier.to_dict() if hasattr(dossier, "to_dict") else {}
+        dispatch_res = scheduler.schedule_outbound_call(name, phone, delay_seconds=0, precall_data=precall_dict)
 
         return {
-
             "status": "success",
-
-            "message": "Lead registered, pre-call dossier compiled, audio pre-warmed, and call scheduled.",
-
+            "message": "Lead registered, pre-call dossier compiled, audio pre-warmed, and call dispatched.",
+            "dispatch_status": dispatch_res.get("status") if isinstance(dispatch_res, dict) else "dispatched",
             "lead_id": lead.get("id") if lead else None,
-
             "greeting_text": precall_manager.manager.generate_greeting(dossier, direction="outbound")
-
         }
 
     except Exception as e:
@@ -808,6 +828,22 @@ async def api_dispatch_call_with_prefeed(request: Request, background_tasks: Bac
         import precall_manager
 
         import telephony
+
+        import webinar_policy
+
+        if webinar_policy.is_webinar_lead(data):
+            _wmode = webinar_policy.webinar_mode()
+            if _wmode == "skip":
+                print(f"Dispatch: webinar lead {phone} - AI admission call skipped (WEBINAR_AI_CALL_MODE=skip).")
+                return JSONResponse({
+                    "status": "skipped",
+                    "message": "Webinar lead: AI admission call intentionally skipped.",
+                    "dispatch_status": "skipped_webinar",
+                    "phone": phone,
+                })
+            if _wmode == "script":
+                data["call_objective"] = webinar_policy.WEBINAR_SCRIPT_OBJECTIVE
+                data["course_interest"] = "Parents' Webinar: Pilot Career"
 
 
 
@@ -1816,25 +1852,26 @@ async def telecmi_events(request: Request, background_tasks: BackgroundTasks):
 
         
 
-        # In outbound calls, 'from' is TeleCMI's DID (e.g. 917948568600), and 'to' is the student lead.
+        # TeleCMI v1.3.2 CDRs carry the student in caller_id/cuser (not always 'from'); the academy's own DID
+        # must never be recorded as the lead, so extract_event_phone() skips it for both directions.
+        import telecmi_events
 
-        # In inbound calls, 'from' is the student caller, and 'to' is the academy.
+        caller_phone = telecmi_events.extract_event_phone(data, direction)
 
-        if direction == "outbound":
+        conversation_id = str(data.get("conversation_id") or data.get("conversationId") or "")
 
-            caller_phone = str(data.get("to") or data.get("phone") or data.get("from") or "")
-
-        else:
-
-            caller_phone = str(data.get("from") or data.get("phone") or data.get("to") or "")
-
-
+        try:
+            from alerts import check_telecmi_balance
+            billing = data.get("billing") if isinstance(data.get("billing"), dict) else {}
+            check_telecmi_balance(billing.get("balance"))
+        except Exception as be:
+            print(f"TeleCMI balance check notice: {be}")
 
         provider_call_id = str(data.get("call_id") or data.get("request_id") or data.get("uuid") or data.get("call_uuid") or "")
 
         recording_url = extract_recording_url(data)
 
-        duration = int(data.get("duration") or data.get("billsec") or 0)
+        duration = telecmi_events.extract_event_duration(data)
 
 
 
@@ -1858,7 +1895,7 @@ async def telecmi_events(request: Request, background_tasks: BackgroundTasks):
 
                 telephony.mark_call_progress(caller_phone, status="CONNECTED")
 
-            elif status in ["completed", "hangup", "end", "terminated"]:
+            elif status in ["completed", "hangup", "end", "ended", "terminated"]:
 
                 telephony.mark_call_progress(caller_phone, status="COMPLETED")
 
@@ -1932,6 +1969,13 @@ async def telecmi_events(request: Request, background_tasks: BackgroundTasks):
 
 
 
+        if telecmi_events.terminal_deduper.is_duplicate(conversation_id or provider_call_id, status):
+            print(f"TeleCMI duplicate terminal event ignored (conversation={conversation_id or provider_call_id}, status={status})")
+            return {"status": "success", "event_received": True, "event_type": status, "duplicate": True}
+
+        if not caller_phone:
+            return {"status": "success", "event_received": True, "event_type": status or "logged", "skipped": "no_lead_phone"}
+
         # 1. Unanswered, Busy, or Rejected calls -> Schedule 2-hour CRM follow-up in Cloud SQL
 
         if status in ["missed", "no-answer", "no_answer", "busy", "rejected", "failed", "cancelled", "unavailable"] and caller_phone:
@@ -1958,7 +2002,7 @@ async def telecmi_events(request: Request, background_tasks: BackgroundTasks):
 
         # 2. Early hangup (answered, but disconnected under 8 seconds) -> Schedule 4-hour CRM follow-up
 
-        elif status in ["completed", "hangup", "end", "terminated"] and 0 < duration <= 8 and caller_phone:
+        elif status in ["completed", "hangup", "end", "ended", "terminated"] and 0 < duration <= 8 and caller_phone:
 
             background_tasks.add_task(
 
@@ -1980,7 +2024,7 @@ async def telecmi_events(request: Request, background_tasks: BackgroundTasks):
 
         # 3. Conversed call completed -> Execute full AI qualification, GCS archiving, and CRM sync
 
-        elif status in ["completed", "hangup", "end", "terminated"] and caller_phone:
+        elif status in ["completed", "hangup", "end", "ended", "terminated"] and caller_phone:
 
             hist = supabase_client.get_conversation_history(caller_phone)
 

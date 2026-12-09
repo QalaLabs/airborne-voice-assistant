@@ -225,7 +225,8 @@ def persist_agent_issue(call_id, phone, direction, category, severity, turn_inde
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id;
             """, (call_id, phone, direction, category, severity, turn_index, caller_utterance, agent_response, reasoning, correction, negative_constraint, status))
-            issue_id = cur.fetchone()[0]
+            row = cur.fetchone()
+            issue_id = row["id"] if isinstance(row, dict) else row[0]
 
             # If critical or auto-applied, also stage into agent_lessons in PENDING or ACTIVE state
             if negative_constraint:

@@ -77,13 +77,24 @@ TELECMI_PIOPIY_APP_ID = _clean_env("TELECMI_PIOPIY_APP_ID", "")
 TELECMI_WEBHOOK_TOKEN = _clean_env("TELECMI_WEBHOOK_TOKEN", "")
 
 # Outbound Telephony Queue Recovery & PCMO Override
-CALL_VERIFICATION_TIMEOUT_SECS = float(_clean_env("CALL_VERIFICATION_TIMEOUT_SECS", "35.0"))
+CALL_VERIFICATION_TIMEOUT_SECS = float(_clean_env("CALL_VERIFICATION_TIMEOUT_SECS", "45.0"))
 FORCE_PCMO_OUTBOUND = _clean_env("FORCE_PCMO_OUTBOUND", "false").lower() in ("1", "true", "yes")
 MAX_CONCURRENT_CALLS = int(_clean_env("MAX_CONCURRENT_CALLS", "4"))
+
+# Recharge / auth-failure alert emails (see alerts.py). SMTP_PASS comes from Secret Manager.
+SMTP_HOST = _clean_env("SMTP_HOST", "smtp.gmail.com")
+SMTP_PORT = int(_clean_env("SMTP_PORT", "587") or 587)
+SMTP_USER = _clean_env("SMTP_USER", "")
+SMTP_PASS = os.environ.get("SMTP_PASS", "")
+SMTP_FROM = _clean_env("SMTP_FROM", "")
+ALERT_EMAIL_TO = _clean_env("ALERT_EMAIL_TO", "info@airborneaviation.in")
+ELEVENLABS_ALERT_MIN_CHARS = int(_clean_env("ELEVENLABS_ALERT_MIN_CHARS", "20000") or 20000)
+TELECMI_ALERT_MIN_BALANCE = float(_clean_env("TELECMI_ALERT_MIN_BALANCE", "200") or 200)
 
 
 # Booking & Automations Settings
 CAMPUS_BOOKING_URL = _clean_env("CAMPUS_BOOKING_URL", "https://calendly.com/airborne-aviation/campus-visit")
+INTERAKT_API_KEY = os.environ.get("INTERAKT_API_KEY", "")
 WHATSAPP_API_URL = _clean_env("WHATSAPP_API_URL", "")
 WHATSAPP_API_KEY = os.environ.get("WHATSAPP_API_KEY", "")
 WHATSAPP_PHONE_NUMBER_ID = os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "")

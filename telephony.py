@@ -15,13 +15,14 @@ _active_calls = {}
 _call_waiting_queue = collections.deque()
 _queue_lock = threading.Lock()
 
-CALL_VERIFICATION_TIMEOUT_SECS = float(os.getenv("CALL_VERIFICATION_TIMEOUT_SECS", "35.0"))
+CALL_VERIFICATION_TIMEOUT_SECS = float(os.getenv("CALL_VERIFICATION_TIMEOUT_SECS", "45.0"))
 FORCE_PCMO_OUTBOUND = os.getenv("FORCE_PCMO_OUTBOUND", "false").lower() in ("1", "true", "yes")
 
 _dispatched_calls_lock = threading.Lock()
 _dispatched_calls = {}
 _phone_to_req = {}
 _active_watchers = {}
+_LIVE_OR_FINAL_STATUSES = {"RINGING", "CONNECTED", "ANSWERED", "IN_PROGRESS", "COMPLETED", "HANGUP"}
 
 def get_dispatched_call_status(identifier: str) -> dict:
     """Returns current delivery status for request_id or phone."""
@@ -69,6 +70,25 @@ def mark_call_progress(identifier: str, status: str, call_id: str = None):
                 if timer and timer.is_alive():
                     timer.cancel()
 
+            # Rule: If a reconnect auto-callback was NOT picked up (unanswered, busy, rejected, failed, missed),
+            # dispatch the Interakt WhatsApp recovery message.
+            if status.upper() in ("MISSED", "NO_ANSWER", "BUSY", "REJECTED", "FAILED", "STALLED_CARRIER_OR_DND"):
+                precall_data = entry.get("precall_data") or {}
+                if precall_data.get("reconnect"):
+                    try:
+                        import automation
+                        p_phone = entry.get("phone")
+                        p_name = precall_data.get("lead_name") or entry.get("lead_name") or "there"
+                        p_course = precall_data.get("course_interest") or "Commercial Pilot License (CPL)"
+                        print(f"Telephony: Auto-callback to {p_phone} was NOT picked up ({status.upper()}). Dispatching Interakt WhatsApp recovery...")
+                        threading.Thread(
+                            target=automation.trigger_reconnect_unanswered_recovery,
+                            args=(p_phone, p_name, p_course),
+                            daemon=True
+                        ).start()
+                    except Exception as we:
+                        print(f"Telephony Notice: WhatsApp recovery trigger failed: {we}")
+
     # If terminal status, ensure active call slot is released
     if status.upper() in ("COMPLETED", "HANGUP", "FAILED", "REJECTED", "BUSY", "NO_ANSWER", "DND"):
         release_active_call(identifier)
@@ -102,6 +122,12 @@ def _execute_pcmo_fallback(parent_request_id: str, formatted_phone: str, lead_na
         telecmi_to = clean_digits if not clean_digits.startswith("+") else clean_digits[1:]
         if len(telecmi_to) == 10:
             telecmi_to = "91" + telecmi_to
+
+        with _dispatched_calls_lock:
+            parent_status = (_dispatched_calls.get(parent_request_id) or {}).get("status")
+        if parent_status in _LIVE_OR_FINAL_STATUSES:
+            print(f"Telephony: Skipping PCMO fallback for {formatted_phone}: primary leg already {parent_status}.")
+            return
 
         pipeline = [
             {
@@ -178,6 +204,11 @@ def _execute_pcmo_fallback(parent_request_id: str, formatted_phone: str, lead_na
 
     except Exception as e:
         print(f"Telephony Error: Automatic PCMO fallback failed: {e}")
+        with _dispatched_calls_lock:
+            parent_status = (_dispatched_calls.get(parent_request_id) or {}).get("status")
+        if parent_status in _LIVE_OR_FINAL_STATUSES:
+            print(f"Telephony: Not overwriting {parent_status} outcome for {formatted_phone} after fallback error.")
+            return
         mark_call_progress(formatted_phone, "FALLBACK_FAILED")
         release_active_call(formatted_phone)
         try:
@@ -530,7 +561,8 @@ def dispatch_outbound_call(phone_number: str, lead_name: str = None, precall_dat
             greeting_url = precall_manager.manager.get_prewarmed_audio_url(formatted_phone) or "https://storage.googleapis.com/airborne-aviation-media-prod/tts-audio/greeting_navrang.mp3"
             try:
                 import assistant
-                if not precall_manager.manager.get_prewarmed_audio_url(formatted_phone):
+                # MP3 greeting is only used by the PCMO/IVR pipelines; client.ai.call() uses the worker's TTS.
+                if FORCE_PCMO_OUTBOUND and not precall_manager.manager.get_prewarmed_audio_url(formatted_phone):
                     print(f"Telephony: Synthesizing personalized greeting: '{greeting_text}'")
                     greeting_url = assistant.get_greeting_voice_url(greeting_text)
                 
@@ -625,6 +657,19 @@ def dispatch_outbound_call(phone_number: str, lead_name: str = None, precall_dat
                         "request_id": req_id, "status": "QUEUED", "verification_active": False}
 
             print(f"Telephony: Dispatching Piopiy AI call (caller_id={caller_id}, to={telecmi_to}, agent_id={app_id}, vars={call_variables})...")
+            # Pre-register a provisional entry: TeleCMI 'ringing' webhooks can arrive before
+            # client.ai.call() returns, and must find something to update.
+            pending_id = f"pending-{clean_digits}-{int(time.time())}"
+            with _dispatched_calls_lock:
+                _dispatched_calls[pending_id] = {
+                    "phone": formatted_phone,
+                    "status": "DISPATCHING",
+                    "dispatched_at": time.time(),
+                    "provider": "piopiy_ai",
+                    "lead_name": lead_name,
+                    "precall_data": precall_data
+                }
+                _phone_to_req[clean_digits] = pending_id
             try:
                 res = client.ai.call(
                     caller_id=caller_id,
@@ -640,28 +685,41 @@ def dispatch_outbound_call(phone_number: str, lead_name: str = None, precall_dat
 
                 req_id = res.get("request") if isinstance(res, dict) and res.get("request") else f"req-{int(time.time())}"
                 with _dispatched_calls_lock:
-                    _dispatched_calls[req_id] = {
+                    pending = _dispatched_calls.pop(pending_id, {})
+                    early_status = pending.get("status", "DISPATCHING")
+                    entry = {
                         "phone": formatted_phone,
-                        "status": "QUEUED",
-                        "dispatched_at": time.time(),
+                        "status": "QUEUED" if early_status == "DISPATCHING" else early_status,
+                        "dispatched_at": pending.get("dispatched_at", time.time()),
                         "provider": "piopiy_ai",
                         "lead_name": lead_name,
                         "precall_data": precall_data
                     }
+                    for k in ("call_id", "updated_at"):
+                        if k in pending:
+                            entry[k] = pending[k]
+                    _dispatched_calls[req_id] = entry
                     _phone_to_req[clean_digits] = req_id
+                    final_status = entry["status"]
 
-                # Arm 6-second delivery verification watcher to rescue queued calls if PSTN leg stalls
-                _schedule_delivery_verification(
-                    request_id=req_id,
-                    formatted_phone=formatted_phone,
-                    lead_name=lead_name,
-                    precall_data=precall_data,
-                    timeout_secs=CALL_VERIFICATION_TIMEOUT_SECS
-                )
+                # Arm delivery verification only if no ringing/connected event has already arrived
+                verification_active = final_status in ("DISPATCHING", "QUEUED")
+                if verification_active:
+                    _schedule_delivery_verification(
+                        request_id=req_id,
+                        formatted_phone=formatted_phone,
+                        lead_name=lead_name,
+                        precall_data=precall_data,
+                        timeout_secs=CALL_VERIFICATION_TIMEOUT_SECS
+                    )
 
                 return {"ok": True, "provider": "piopiy_ai", "error": None,
-                        "request_id": req_id, "status": "QUEUED", "verification_active": True}
+                        "request_id": req_id, "status": final_status, "verification_active": verification_active}
             except Exception as ai_err:
+                with _dispatched_calls_lock:
+                    _dispatched_calls.pop(pending_id, None)
+                    if _phone_to_req.get(clean_digits) == pending_id:
+                        _phone_to_req.pop(clean_digits, None)
                 print(f"Telephony: AI call failed ({ai_err}), attempting client.pcmo.call fallback...")
                 try:
                     res = client.pcmo.call(

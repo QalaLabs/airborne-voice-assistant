@@ -12,6 +12,7 @@ if sys.stderr and hasattr(sys.stderr, "reconfigure"):
 
 import asyncio
 import logging
+import threading
 import time
 from typing import Optional, Any, Dict, List, Tuple
 
@@ -47,6 +48,7 @@ try:
         BotStartedSpeakingFrame,
         BotStoppedSpeakingFrame,
         VADUserStartedSpeakingFrame,
+        VADUserStoppedSpeakingFrame,
         TTSAudioRawFrame,
         TTSStartedFrame,
         TTSStoppedFrame,
@@ -67,6 +69,7 @@ except ImportError:
     BotStartedSpeakingFrame = object
     BotStoppedSpeakingFrame = object
     VADUserStartedSpeakingFrame = object
+    VADUserStoppedSpeakingFrame = object
     TTSAudioRawFrame = object
     TTSStartedFrame = object
     TTSStoppedFrame = object
@@ -81,6 +84,9 @@ AGENT_TOKEN = config.AGENT_TOKEN or os.getenv("AGENT_TOKEN", "")
 TTS_SAMPLE_RATE = int(os.getenv("WORKER_TTS_SAMPLE_RATE", "16000"))
 # Cellular ring-trip clicks / carrier spikes must not cancel the greeting before the caller hears it.
 BARGE_IN_GRACE_SECS = float(os.getenv("BARGE_IN_GRACE_SECS", "2.0"))
+
+# Track recent auto-callbacks to prevent infinite redial loops (phone_last10 -> timestamp, max 1 retry per 15 min)
+_reconnect_callbacks: Dict[str, float] = {}
 
 
 class GraceWindowInterruptionStrategy(VADUserTurnStartStrategy):
@@ -142,6 +148,30 @@ class GraceWindowInterruptionStrategy(VADUserTurnStartStrategy):
 # -------------------------------------------------------------
 # 1. Ultra-Fast Incremental Streaming Neural TTS (rate=+15%, chunk streaming)
 # -------------------------------------------------------------
+_SHARED_GOOGLE_TTS_CLIENT = None
+_GOOGLE_TTS_CLIENT_LOCK = threading.Lock()
+# ElevenLabs circuit breaker: after 401/402/429 skip ElevenLabs entirely for this many seconds.
+ELEVENLABS_BREAKER_COOLDOWN_SECS = float(os.getenv("ELEVENLABS_BREAKER_COOLDOWN_SECS", "300"))
+_elevenlabs_open_until = 0.0
+
+
+def _elevenlabs_breaker_open() -> bool:
+    return time.monotonic() < _elevenlabs_open_until
+
+
+def _trip_elevenlabs_breaker(status_code: int):
+    global _elevenlabs_open_until
+    first_trip = not _elevenlabs_breaker_open()
+    _elevenlabs_open_until = time.monotonic() + ELEVENLABS_BREAKER_COOLDOWN_SECS
+    if first_trip:
+        logger.error(f"ElevenLabs HTTP {status_code}: circuit open for {ELEVENLABS_BREAKER_COOLDOWN_SECS:.0f}s, using Google TTS.")
+        try:
+            import alerts
+            alerts.notify_auth_failure("ElevenLabs TTS", status_code, "Circuit breaker opened during a live call.")
+        except Exception as ae:
+            logger.warning(f"Could not send ElevenLabs alert: {ae}")
+
+
 class GoogleCloudTTSService(TTSService):
     """
     Google Cloud Neural Text-to-Speech service for Captain Navrang's voice.
@@ -156,13 +186,17 @@ class GoogleCloudTTSService(TTSService):
         self._client = None
 
     def _get_client(self):
+        """Returns the process-wide TextToSpeechClient (built once, reused by every instance)."""
+        global _SHARED_GOOGLE_TTS_CLIENT
         if self._client is None:
-            try:
-                from google.cloud import texttospeech
-                self._client = texttospeech.TextToSpeechClient()
-            except Exception as e:
-                logger.error(f"Failed to initialize Google Cloud TTS client: {e}")
-                self._client = None
+            with _GOOGLE_TTS_CLIENT_LOCK:
+                if _SHARED_GOOGLE_TTS_CLIENT is None:
+                    try:
+                        from google.cloud import texttospeech
+                        _SHARED_GOOGLE_TTS_CLIENT = texttospeech.TextToSpeechClient()
+                    except Exception as e:
+                        logger.error(f"Failed to initialize Google Cloud TTS client: {e}")
+            self._client = _SHARED_GOOGLE_TTS_CLIENT
         return self._client
 
     async def run_tts(self, text: str):
@@ -279,7 +313,7 @@ class FastStreamingElevenLabsTTS(TTSService):
     async def prewarm_greeting(self, text: str):
         """Pre-synthesizes and caches greeting PCM in memory for instant 0ms pickup."""
         clean_text = text.replace("*", "").replace("#", "").replace("_", "").replace("`", "").strip()
-        if not clean_text or clean_text in self._cached_pcm:
+        if not clean_text or clean_text in self._cached_pcm or _elevenlabs_breaker_open():
             return
         try:
             url = f"https://api.elevenlabs.io/v1/text-to-speech/{self._voice_id}/stream?output_format=pcm_{self._sample_rate}&optimize_streaming_latency=2"
@@ -300,6 +334,8 @@ class FastStreamingElevenLabsTTS(TTSService):
                 if resp.status_code == 200:
                     async for chunk in resp.aiter_bytes(chunk_size=960):
                         chunks.append(chunk)
+                elif resp.status_code in (401, 402, 429):
+                    _trip_elevenlabs_breaker(resp.status_code)
             if chunks:
                 self._cached_pcm[clean_text] = chunks
                 # Bound memory (~0.5 MB per greeting): evict the oldest entries beyond the cap.
@@ -330,6 +366,11 @@ class FastStreamingElevenLabsTTS(TTSService):
                 logger.info(f"⚡ Serving pre-cached 0ms audio for: '{clean_text[:40]}...'")
                 for chunk in self._cached_pcm[clean_text]:
                     yield TTSAudioRawFrame(_boost_pcm(chunk), self._sample_rate, 1)
+            elif _elevenlabs_breaker_open():
+                g_tts = GoogleCloudTTSService(sample_rate=self._sample_rate)
+                async for f in g_tts.run_tts(clean_text):
+                    if isinstance(f, TTSAudioRawFrame):
+                        yield f
             else:
                 # 2. Sub-second dynamic streaming reusing persistent keep-alive client with high-fidelity latency level 2
                 url = f"https://api.elevenlabs.io/v1/text-to-speech/{self._voice_id}/stream?output_format=pcm_{self._sample_rate}&optimize_streaming_latency=2"
@@ -351,6 +392,8 @@ class FastStreamingElevenLabsTTS(TTSService):
                             yield TTSAudioRawFrame(_boost_pcm(chunk), self._sample_rate, 1)
                     else:
                         logger.error(f"ElevenLabs TTS returned HTTP {resp.status_code}. Executing Google Cloud Neural TTS fallback...")
+                        if resp.status_code in (401, 402, 429):
+                            _trip_elevenlabs_breaker(resp.status_code)
                         g_tts = GoogleCloudTTSService(sample_rate=self._sample_rate)
                         async for f in g_tts.run_tts(clean_text):
                             if isinstance(f, TTSAudioRawFrame):
@@ -375,7 +418,7 @@ ElevenLabsTTSService = FastStreamingElevenLabsTTS
 class ResilientGoogleLLMService(GoogleLLMService if GoogleLLMService is not None else object):
     """
     Guarantees strict alternating turn structure for Google Gemini API and
-    enforces deterministic behavioral guardrails (Identity, Campus Visits, Language Adaptation).
+    enforces deterministic behavioral guardrails (Identity, Campus Visits, Language Adaptation, Topic Precision).
     """
     def __init__(self, *args, customer_phone: str = "", preferred_language: Optional[str] = None, state_tracker: Optional[dict] = None, **kwargs):
         if GoogleLLMService is not object:
@@ -383,6 +426,21 @@ class ResilientGoogleLLMService(GoogleLLMService if GoogleLLMService is not None
         self.customer_phone = customer_phone
         self.preferred_language = preferred_language
         self.state_tracker = state_tracker
+        self._base_system_instruction = kwargs.get("system_instruction")
+
+    @staticmethod
+    def _extract_msg_text(msg: Any) -> str:
+        """Extracts plain text from either OpenAI-style dict messages or google.genai Content objects."""
+        if isinstance(msg, dict):
+            content = msg.get("content", "")
+            if isinstance(content, list):
+                return " ".join(p.get("text", "") for p in content if isinstance(p, dict) and p.get("text")).strip()
+            return str(content or "").strip()
+        content = getattr(msg, "content", None)
+        if isinstance(content, str) and content.strip():
+            return content.strip()
+        parts = getattr(msg, "parts", None) or []
+        return " ".join(str(getattr(p, "text", "") or "") for p in parts if getattr(p, "text", None)).strip()
 
     async def _stream_content(self, params_from_context):
         messages = params_from_context.get("messages", [])
@@ -398,13 +456,27 @@ class ResilientGoogleLLMService(GoogleLLMService if GoogleLLMService is not None
         if not cleaned_messages:
             return
 
+        # Capture the clean base system instruction once so per-turn directives never accumulate across turns.
+        if self._base_system_instruction is None:
+            self._base_system_instruction = (
+                params_from_context.get("system_instruction")
+                or getattr(self, "_system_instruction", None)
+                or ""
+            )
+
         # Check deterministic guardrails on latest user input
-        last_user_msg = cleaned_messages[-1]
-        user_content = ""
-        if isinstance(last_user_msg, dict):
-            user_content = last_user_msg.get("content", "")
-        else:
-            user_content = getattr(last_user_msg, "content", "")
+        user_content = self._extract_msg_text(cleaned_messages[-1])
+        normalized_history = [
+            {
+                "role": (
+                    "assistant"
+                    if (m.get("role") if isinstance(m, dict) else getattr(m, "role", None)) in ("assistant", "model")
+                    else "user"
+                ),
+                "content": self._extract_msg_text(m),
+            }
+            for m in cleaned_messages
+        ]
 
         import guardrails
         pref_lang = self.preferred_language
@@ -412,9 +484,9 @@ class ResilientGoogleLLMService(GoogleLLMService if GoogleLLMService is not None
             pref_lang = self.state_tracker["preferred_language"]
 
         override_resp, enforced_lang, guardrail_meta = guardrails.evaluate_all_guardrails(
-            str(user_content),
+            user_content,
             phone=self.customer_phone,
-            history=cleaned_messages,
+            history=normalized_history,
             preferred_language=pref_lang
         )
         if override_resp:
@@ -422,11 +494,23 @@ class ResilientGoogleLLMService(GoogleLLMService if GoogleLLMService is not None
             if self.state_tracker:
                 self.state_tracker["last_activity"] = time.monotonic()
                 self.state_tracker["silence_check_count"] = 0
-                if enforced_lang == "HINDI":
+                if enforced_lang in ("HINDI", "HINGLISH"):
                     self.state_tracker["preferred_language"] = "HINDI"
             async def _guardrail_stream():
                 yield override_resp
             return _guardrail_stream()
+
+        # Inject turn-level language and topic precision directive (Medicals, Eyesight, Conciseness)
+        turn_directive = guardrail_meta.get("directive", "")
+        if turn_directive and self._base_system_instruction:
+            params_from_context["system_instruction"] = (
+                f"{self._base_system_instruction}\n\nTURN DIRECTIVE:\n{turn_directive}"
+            )
+        elif turn_directive:
+            params_from_context["system_instruction"] = turn_directive
+
+        if self.state_tracker and enforced_lang in ("HINDI", "HINGLISH"):
+            self.state_tracker["preferred_language"] = "HINDI"
 
         import time
         params_from_context["messages"] = cleaned_messages
@@ -500,7 +584,18 @@ MANDATORY BEHAVIORAL GUARDRAILS:
    When the caller asks about visiting our Dwarka campus, seeing the academy, or meeting Captain Navrang in person:
    You MUST say exactly: "My classes end by 12:30. You can set up a meeting with our admissions counselor and mention that you want to discuss your roadmap with Captain Navrang. Should I ask them to get in touch with you?"
 
-3. STRICT LANGUAGE ADAPTATION & PREFERRED LANGUAGE:
+3. DGCA MEDICALS FORMULATION & PROCEDURE:
+   When the caller asks about pilot medicals, Class 1 or Class 2 medical requirements, or fitness:
+   - In Hindi/Hinglish: "Pehle aapka Class 2 medical hoga with Airborne's empanelled doctor. Phir Class 1 aap official DGCA ya IAF centre par denge, aur documentation ke liye humari team aapko guide karegi. So, have you taken your test, or are you ready to get your medicals done?"
+   - In English: "Pilot medicals follow a structured two-step process: first is your Class 2 with Airborne's empanelled doctor, followed by Class 1 at an official DGCA or IAF centre. Our team guides you through all documentation. Have you taken your test, or are you ready to get your medicals done?"
+   - DO NOT make unprompted comments about eyesight, glasses, or medical disqualifications unless the caller explicitly asks about them.
+
+4. EYESIGHT & SPECTACLES INQUIRIES (CRISP UNDER 50 CHARACTERS):
+   If and only if the caller explicitly asks about wearing spectacles, glasses, or eyesight:
+   - In Hindi/Hinglish: "Specs allowed hain. 6/6 with glasses valid hai."
+   - In English: "Glasses are allowed; 6/6 with correction is valid."
+
+5. STRICT LANGUAGE ADAPTATION & PREFERRED LANGUAGE:
    - If the caller speaks or prefers Hindi -> You MUST respond in clear, accessible, polite Hindi or natural Hinglish. Speak to callers with a language barrier in their preferred language so they feel fully supported and comfortable. Never force English onto Hindi-speaking callers or parents.
    - If the caller speaks in English -> Respond in fluent, professional English.
    - If the caller speaks in Hinglish -> Adapt and blend natural, conversational Hinglish.
@@ -514,8 +609,8 @@ CORE CONVERSATIONAL PRINCIPLES:
    - Address their exact question directly and thoroughly with practical aviation guidance.
    - DO NOT insert unsolicited marketing pitches or push campus visits during informational Q&A.
 
-2. Natural Conversational Delivery (Human-like Spoken Pacing):
-   - Keep responses concise and easy to listen to over the phone (typically 1 to 3 natural spoken sentences, under 45 words).
+2. Natural Conversational Delivery & Cost Efficiency (Human-like Spoken Pacing):
+   - Keep standard responses concise and easy to listen to over the phone (typically 1 to 2 natural spoken sentences, under 30 words / 180 characters; deliver mandatory canonical responses for Identity, Visit, and Medicals in full).
    - Talk at a relaxed, calm, measured pace.
    - AVOID ROBOTIC CLOSING TAGS: Do NOT mechanically repeat "Clear hua aapko?" or "Does that clarify your doubt?" at the end of every response. That sounds like an automated machine.
    - Instead, let the conversation flow naturally. Only ask a relevant open-ended question when it genuinely helps guide the student's next step.
@@ -536,7 +631,7 @@ CORE CONVERSATIONAL PRINCIPLES:
      * Technical Specific covers A320 systems: Fly-by-Wire flight controls, hydraulics, electricals, pneumatics, FMGS/MCDU, and emergency procedures/limitations.
      * Type Rating consists of Ground School + Fixed-Base Simulator (FBS) for cockpit procedures + Level-D Full Flight Simulator (FFS) for flight certification.
      * Airborne Aviation provides DGCA A320 Technical Specific classes and FBS cockpit procedure simulator training in Dwarka (only mention if caller asks where/how to prepare).
-   - Medicals: Wearing spectacles/glasses is 100% permitted for commercial pilots (vision must correct to 6/6). Class 2 first, then Class 1.
+   - Medicals: Step 1 is Class 2 with Airborne's empanelled doctor, followed by Class 1 at an official DGCA or IAF centre (team guides on documentation). Spectacles allowed if vision corrects to 6/6 (only state if asked).
    - Cabin Crew: 10+2 any stream, age 18-27, height 155cm+ (female) / 170cm+ (male).
    - Currency: Always say 'Rupees' or 'Lakhs'. Never use symbol '₹'.
    - Location: Ramphal Chowk, Sector 7, Dwarka, New Delhi (near Dwarka Sector 9 metro station).
@@ -585,7 +680,8 @@ class SharedModelWhisperSTTService(WhisperSTTService if WhisperSTTService is not
     """
     STT FrameProcessor instantiated freshly per call, reusing shared Faster-Whisper
     model weights in memory to avoid cancellation bugs and redundant memory footprint.
-    Supports auto language detection for seamless Hindi/Hinglish/English code-switching.
+    Uses configured language (default English, capturing Indian English + Hinglish)
+    instead of 99-language auto-detection to prevent non-Indian script hallucinations.
     """
     def _load(self):
         global shared_whisper_model
@@ -596,8 +692,36 @@ class SharedModelWhisperSTTService(WhisperSTTService if WhisperSTTService is not
             shared_whisper_model = self._model
 
     def language_to_service_language(self, language: Any) -> Optional[str]:
-        # Return None so Faster-Whisper automatically detects spoken language (English/Hindi/Hinglish)
-        return None
+        if WhisperSTTService is not None and hasattr(super(), "language_to_service_language"):
+            return super().language_to_service_language(language)
+        return "en"
+
+
+def sanitize_stt_transcript(text: str) -> str:
+    """
+    Filters Whisper hallucinations on noisy 8kHz/16kHz PSTN audio:
+    - Drops transcripts dominated by non-Latin/non-Devanagari scripts (Arabic, Cyrillic, CJK).
+    - Collapses degenerate repetition loops (e.g. 'I'm Michael' repeated 20+ times).
+    """
+    if not text:
+        return ""
+    cleaned = text.strip()
+    if not cleaned:
+        return ""
+
+    # Reject text containing unsupported scripts (Arabic, Cyrillic, Hangul, CJK, etc.)
+    # Allow ASCII/Latin, Devanagari (\u0900-\u097F), and standard punctuation/whitespace.
+    non_supported = re.findall(r"[^\x00-\x7F\u0900-\u097F\u2000-\u206F]", cleaned)
+    if non_supported and len(non_supported) >= max(2, len(cleaned) // 5):
+        return ""
+
+    # Collapse consecutive repeated phrases/words (e.g., "I'm Michael, I'm Michael..." -> "I'm Michael")
+    cleaned = re.sub(r"(?<![\w'])([\w']+(?:\s+[\w']+){0,2})(?:[\s,.!?]+\1(?![\w'])){3,}", r"\1", cleaned, flags=re.IGNORECASE).strip()
+
+    # If still mostly single-token spam or pure punctuation, ignore
+    if not re.search(r"[A-Za-z0-9\u0900-\u097F]", cleaned):
+        return ""
+    return cleaned
 
 def init_audio_stack():
     global shared_whisper_model
@@ -625,9 +749,12 @@ def init_audio_stack():
                 best_of=1,
                 temperature=0.0,
                 condition_on_previous_text=False,
-                initial_prompt="Airborne Aviation Academy, CPL, DGCA, RTR, ground classes, pilot training, Ramphal Chowk, Dwarka, flying hours, eligibility, fees."
+                no_speech_threshold=0.55,
+                log_prob_threshold=-1.0,
+                compression_ratio_threshold=2.4,
+                initial_prompt="Airborne Aviation Academy, CPL, DGCA, RTR, ground classes, pilot training, Ramphal Chowk, Dwarka, flying hours, eligibility, fees, Namaste, haan ji, kya, kaise."
             )
-            print("Faster-Whisper (BASE, 4 threads, greedy, multilingual) armed in memory!")
+            print("Faster-Whisper (BASE, 4 threads, greedy, en/Hinglish-tuned) armed in memory!")
         except Exception as me:
             logger.warning(f"Could not initialize shared whisper model: {me}")
 
@@ -863,7 +990,7 @@ async def create_session(
 
     llm_params = GoogleLLMService.InputParams(
         thinking=GoogleLLMService.ThinkingConfig(thinking_budget=0),
-        max_tokens=75,
+        max_tokens=250,
         temperature=0.3,
     )
 
@@ -881,18 +1008,21 @@ async def create_session(
         model=getattr(Model, "BASE", "base") if Model else "base",
         device="cpu",
         compute_type="int8",
-        no_speech_prob=0.85,
+        no_speech_prob=0.55,
         language=getattr(Language, "EN", "en") if Language else "en"
     )
     orig_handle_transcription = getattr(stt, "_handle_transcription", None)
     if orig_handle_transcription:
         async def logged_handle_transcription(text, is_final, language):
-            if text and text.strip():
-                normalized_text = text.strip()
+            sanitized = sanitize_stt_transcript(text)
+            if text and text.strip() and not sanitized:
+                logger.info(f"🔇 Filtered STT hallucination/noise: '{text.strip()[:120]}'")
+                return await orig_handle_transcription("", is_final, language)
+            if sanitized:
+                normalized_text = sanitized
                 lower_t = normalized_text.lower()
                 for k, v in PHONETIC_REPLACEMENTS.items():
                     if k in lower_t:
-                        import re
                         normalized_text = re.sub(re.escape(k), v, normalized_text, flags=re.IGNORECASE)
                 logger.info(f"🗣️ Caller Said: '{normalized_text}' (raw: '{text.strip()}')")
                 state_tracker["last_activity"] = time.monotonic()
@@ -1029,6 +1159,7 @@ async def create_session(
 
     # Post-call processing & CRM synchronization
     try:
+        clean_num = "".join(filter(str.isdigit, customer_phone))[-10:]
         call_history = []
 
         if voice_agent.context_aggregator:
@@ -1102,13 +1233,75 @@ async def create_session(
                 direction=direction,
                 duration=15,
                 summary="Candidate answered, heard counselor greeting, but disconnected before full qualification.",
+                transcript=(f"Agent: {session_greeting}" if session_greeting else None),
                 provider_call_id=call_id
             )
-            if is_early:
-                logger.info(f"Triggering automated WhatsApp drop-off recovery for {customer_phone}...")
+            try:
+                await asyncio.to_thread(database.clear_conversation_history, customer_phone)
+            except Exception as cl_e:
+                logger.warning(f"Could not clear stale conversation session for {customer_phone}: {cl_e}")
+            # Note: WhatsApp drop-off recovery will be dispatched automatically if the auto-callback goes unanswered
+            if is_early and (clean_num in _reconnect_callbacks and (time.time() - _reconnect_callbacks[clean_num]) < 900):
+                logger.info(f"Triggering automated WhatsApp drop-off recovery for {customer_phone} (already re-called)...")
                 asyncio.create_task(
                     asyncio.to_thread(automation.trigger_dropoff_recovery, customer_phone, is_webinar=True)
                 )
+
+        # =====================================================================
+        # ⚡ MID-CALL DISCONNECT AUTO-CALLBACK
+        # If the call ends abruptly mid-conversation, immediately redial the candidate
+        # =====================================================================
+        try:
+            clean_num = "".join(filter(str.isdigit, customer_phone))[-10:]
+            now_ts = time.time()
+            has_reconnected_recently = (clean_num in _reconnect_callbacks and (now_ts - _reconnect_callbacks[clean_num]) < 900)
+
+            end_signals = [
+                "bye", "goodbye", "thank you", "thanks", "not interested", "dont call",
+                "don't call", "wrong number", "busy right now", "call later", "call you later",
+                "see you", "take care", "have a nice day", "talk to you soon", "clear skies"
+            ]
+            last_turns_text = " ".join([h.get("content", "").lower() for h in call_history[-2:]])
+            is_natural_ending = any(sig in last_turns_text for sig in end_signals)
+
+            is_mid_call_disconnect = (not has_reconnected_recently) and customer_phone != "+910000000000" and (
+                (len(call_history) >= 2 and not is_natural_ending) or
+                (bool(session_greeting) and len(call_history) <= 1 and direction == "outbound")
+            )
+
+            if is_mid_call_disconnect:
+                _reconnect_callbacks[clean_num] = now_ts
+                logger.info(f"⚡ Mid-call disconnect detected for {customer_phone}. Scheduling instant reconnect callback in 4s...")
+
+                dossier = precall_manager.manager.get_dossier(customer_phone)
+                cand_name = dossier.name if dossier and dossier.name not in ["Inbound Caller", "Candidate", "Future Pilot"] else "there"
+                course = dossier.course_interest if dossier and dossier.course_interest else "pilot training"
+
+                # Re-register precall dossier with reconnection instructions
+                reconnect_greeting = f"Hello {cand_name}! Captain Navrang from Airborne Aviation. Apologies, looks like our line got cut off! As I was just saying..."
+                precall_manager.manager.register_precall(
+                    phone=customer_phone,
+                    name=cand_name,
+                    course_interest=course,
+                    notes=f"Auto-reconnect call after unexpected disconnect. Previous turns: {call_history[-2:] if len(call_history) >= 2 else 'Greeting heard'}",
+                    custom_instructions="The previous call got cut off mid-conversation. Do NOT restart greetings. Acknowledge the dropped call warmly and continue directly where you left off.",
+                    prewarm_audio=True
+                )
+
+                async def _dispatch_auto_reconnect(target_phone, target_name, target_course):
+                    # 4-second wait to allow telecom carrier to fully release the prior connection leg
+                    await asyncio.sleep(4.0)
+                    logger.info(f"📞 Dispatching automatic mid-call reconnect call to {target_phone}...")
+                    import telephony
+                    telephony.dispatch_outbound_call(
+                        phone_number=target_phone,
+                        lead_name=target_name,
+                        precall_data={"reconnect": True, "course_interest": target_course}
+                    )
+
+                asyncio.create_task(_dispatch_auto_reconnect(customer_phone, cand_name, course))
+        except Exception as cb_err:
+            logger.warning(f"Notice during mid-call auto-callback check: {cb_err}")
     except Exception as pe:
         logger.error(f"Error persisting call history / post-call pipeline: {pe}")
     finally:
@@ -1133,6 +1326,10 @@ if Agent and AGENT_ID and AGENT_TOKEN:
 
 async def prewarm_services():
     """Pre-warm Gemini API socket and pre-cache greeting audio to avoid cold-start latency."""
+    try:
+        await asyncio.to_thread(GoogleCloudTTSService(sample_rate=TTS_SAMPLE_RATE)._get_client)
+    except Exception as te:
+        print(f"Pre-warm notice (Google TTS client): {te}")
     model_name = getattr(config, "GEMINI_MODEL", "gemini-3.1-flash-lite") or "gemini-3.1-flash-lite"
     try:
         from google import genai

@@ -74,7 +74,9 @@ class PooledConnectionWrapper:
         if not self._closed:
             self._closed = True
             try:
-                self._pool.putconn(self._conn)
+                # Discard broken connections instead of returning them to the pool,
+                # otherwise the next caller gets a dead conn ("cursor already closed").
+                self._pool.putconn(self._conn, close=bool(getattr(self._conn, "closed", 0)))
             except Exception:
                 pass
 
@@ -101,6 +103,9 @@ def get_connection():
     if pool:
         try:
             raw_conn = pool.getconn()
+            if raw_conn.closed:
+                pool.putconn(raw_conn, close=True)
+                raw_conn = pool.getconn()
             raw_conn.autocommit = True
             return PooledConnectionWrapper(pool, raw_conn)
         except Exception as e:
@@ -371,10 +376,12 @@ def save_lead(
     city: str = None,
     source: str = "VOICE_AGENT",
     custom_fields: dict = None,
-    notes: str = None
+    notes: str = None,
+    _retry: bool = True
 ):
     """
     Saves or updates a lead record in the CRM leads table in Cloud SQL with all Add New Lead fields.
+    Retries once on a fresh connection if a stale pooled connection/cursor was closed underneath us.
     """
     conn = get_connection()
     if not conn:
@@ -511,6 +518,13 @@ def save_lead(
                             return dict(updated) if updated else dict(conflict_row)
                     raise insert_err
     except Exception as e:
+        if _retry and "already closed" in str(e).lower():
+            print(f"DB Notice (save_lead): stale connection ({e}); retrying once on a fresh connection.")
+            try:
+                conn.close()
+            except Exception:
+                pass
+            return save_lead(name, phone, email, course, status, city, source, custom_fields, notes, _retry=False)
         print(f"DB Error (save_lead): {e}")
         return None
     finally:
@@ -800,7 +814,7 @@ def schedule_followup(
                     INSERT INTO lead_activities (
                         id, "leadId", "orgId", "activityType", title, notes, outcome, "dueAt", metadata, "createdAt"
                     ) VALUES (
-                        gen_random_uuid(), %s, %s, 'FOLLOW_UP', %s, %s, 'SCHEDULED', %s, %s::jsonb, CURRENT_TIMESTAMP
+                        gen_random_uuid(), %s, %s, 'TASK', %s, %s, 'SCHEDULED', %s, %s::jsonb, CURRENT_TIMESTAMP
                     );
                 ''', (
                     lead_id,
@@ -993,7 +1007,7 @@ def record_call_outcome(
             next_follow_up = parsed_followup
             if activity_type != "MEETING" and new_status != "LOST":
                 new_status = "FOLLOW_UP"
-                activity_type = "FOLLOW_UP"
+                activity_type = "TASK"
                 activity_title = "AI Voice Call - Follow-up Scheduled"
                 activity_notes = f"Follow-up scheduled for {parsed_followup.strftime('%Y-%m-%d %H:%M UTC')}. {followup_notes or summary or ''}"
 
@@ -1013,7 +1027,7 @@ def record_call_outcome(
             if not new_status or new_status in ["NEW", "CONTACTED"]:
                 new_status = "FOLLOW_UP"
             if activity_type != "MEETING":
-                activity_type = "FOLLOW_UP"
+                activity_type = "TASK"
                 activity_title = "AI Voice Call - Callback Requested"
             next_follow_up = next_follow_up or (now + timedelta(hours=24))
             activity_notes = f"Customer requested a callback at {next_follow_up.strftime('%Y-%m-%d %H:%M UTC')}. {summary or ''}"
@@ -1271,13 +1285,13 @@ def record_call_outcome(
                     print(f"DB Notice (assignment activity log): {assign_act_err}")
 
             # If a distinct follow-up callback was requested during the call
-            if lead_id and followup_time and activity_type != "FOLLOW_UP":
+            if lead_id and followup_time and activity_type != "TASK":
                 try:
                     cur.execute("""
                         INSERT INTO lead_activities (
                             id, "leadId", "orgId", "performedBy", "activityType", title, notes, outcome, "dueAt", metadata, "createdAt"
                         ) VALUES (
-                            gen_random_uuid(), %s, %s, %s, 'FOLLOW_UP', %s, %s, 'SCHEDULED', %s, %s::jsonb, CURRENT_TIMESTAMP
+                            gen_random_uuid(), %s, %s, %s, 'TASK', %s, %s, 'SCHEDULED', %s, %s::jsonb, CURRENT_TIMESTAMP
                         );
                     """, (
                         lead_id,

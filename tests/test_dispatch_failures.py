@@ -47,6 +47,8 @@ class DispatchOutboundCallTests(unittest.TestCase):
         config.TELECMI_APP_SECRET = "sec"
         config.TWILIO_ACCOUNT_SID = ""
         config.TWILIO_AUTH_TOKEN = ""
+        telephony.clear_cooldowns()
+        telephony.cancel_all_watchers()
         precall_manager.manager.register_precall(phone=self.PHONE, name="T", prewarm_audio=False)
 
     def tearDown(self):

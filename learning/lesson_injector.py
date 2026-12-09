@@ -18,7 +18,7 @@ import database
 _CACHE_LESSONS: List[Dict[str, Any]] = [
     {
         "topic_tag": "DGCA_MEDICAL",
-        "rule_instruction": "Class 2 medical must be completed first with a DGCA examiner, then Class 1 at designated DGCA centers (IAM, AFCME).",
+        "rule_instruction": "Class 2 medical is completed first with Airborne's empanelled doctor, then Class 1 at official DGCA or IAF centres (IAM, AFCME), with team guidance on documentation.",
         "negative_constraint": "Do NOT claim DGCA Class 1 can be done at local clinics or random private hospitals.",
         "priority_score": 9
     },
@@ -56,12 +56,14 @@ def fetch_active_lessons_from_db(limit: int = 5) -> List[Dict[str, Any]]:
             """, (limit,))
             rows = cur.fetchall()
             if rows:
+                def _col(r, key, idx):
+                    return r[key] if isinstance(r, dict) else r[idx]
                 return [
                     {
-                        "topic_tag": r[0],
-                        "rule_instruction": r[1],
-                        "negative_constraint": r[2],
-                        "priority_score": r[3]
+                        "topic_tag": _col(r, "topic_tag", 0),
+                        "rule_instruction": _col(r, "rule_instruction", 1),
+                        "negative_constraint": _col(r, "negative_constraint", 2),
+                        "priority_score": _col(r, "priority_score", 3),
                     }
                     for r in rows
                 ]
