@@ -109,6 +109,8 @@ class PreCallDossier:
     custom_instructions: Optional[str] = None
     source: str = "DIRECT"
     created_at: float = 0.0
+    page_url: Optional[str] = None            # Airborne page the lead came from
+    page_context: Optional[str] = None        # cleaned text of that page (what the lead has already seen)
 
     def to_dict(self) -> Dict[str, Any]:
         raw = asdict(self)
@@ -155,7 +157,9 @@ class PreCallManager:
         preferred_language: str = "Hinglish",
         custom_instructions: str = None,
         source: str = "DIRECT",
-        prewarm_audio: bool = True
+        prewarm_audio: bool = True,
+        page_url: str = None,
+        page_context: str = None
     ) -> PreCallDossier:
         """
         Registers lead information before the call is placed.
@@ -177,7 +181,9 @@ class PreCallManager:
             preferred_language=preferred_language,
             custom_instructions=custom_instructions,
             source=source,
-            created_at=time.time()
+            created_at=time.time(),
+            page_url=page_url,
+            page_context=page_context
         )
 
         with self._lock:
@@ -623,7 +629,7 @@ PRE-CALL CANDIDATE DOSSIER (ALREADY KNOWN - DO NOT RE-ASK THESE FACTS!):
 - Caller Notes: {dossier.notes or 'Inquiry submitted online'}
 - TACTICAL CALL OBJECTIVE: {dossier.call_objective or 'Answer candidate questions patiently and thoroughly. Verify their understanding and intent before suggesting campus visits or next steps.'}
 ================================================================================
-{knowledge_snippet}
+{self._page_context_block(dossier)}{knowledge_snippet}
 ================================================================================
 CRITICAL CONVERSATIONAL RULES FOR THIS LEAD:
 """
@@ -674,6 +680,21 @@ CRITICAL CONVERSATIONAL RULES FOR THIS LEAD:
             pass
 
         return base_prompt + "\n" + dossier_text
+
+    @staticmethod
+    def _page_context_block(dossier: PreCallDossier) -> str:
+        """What the lead has already read on our site, so the agent never re-explains it or contradicts it."""
+        text = (getattr(dossier, "page_context", None) or "").strip()
+        if not text:
+            return ""
+        url = getattr(dossier, "page_url", None) or "our website"
+        return (
+            f"PAGE THIS LEAD ALREADY VISITED ({url}) - treat as what they have read before this call:\n"
+            f"{text}\n"
+            "Use it to understand their journey: do not re-explain details they have just read, and never contradict "
+            "this page. If it conflicts with the facts above, prefer the facts above and do not guess.\n"
+            "================================================================================\n"
+        )
 
     def trigger_audio_prewarm(self, dossier: PreCallDossier):
         """

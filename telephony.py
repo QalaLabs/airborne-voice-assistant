@@ -525,7 +525,9 @@ def dispatch_outbound_call(phone_number: str, lead_name: str = None, precall_dat
             preferred_language=precall_data.get("preferred_language", "Hinglish"),
             custom_instructions=precall_data.get("custom_instructions"),
             source=precall_data.get("source", "OUTBOUND_CALL"),
-            prewarm_audio=True
+            prewarm_audio=True,
+            page_url=precall_data.get("page_url") or None,
+            page_context=precall_data.get("page_context") or None
         )
     else:
         dossier = precall_manager.manager.get_dossier(formatted_phone)

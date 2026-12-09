@@ -58,6 +58,10 @@ import rag
 
 import scheduler
 
+import asyncio
+
+import page_context
+
 import supabase_client
 
 from assistant import handle_conversation, get_greeting_voice_url, run_post_call_pipeline
@@ -675,6 +679,8 @@ async def new_lead_webhook(request: Request):
 
             source="WEBHOOK_NEW_LEAD",
 
+            **(await asyncio.to_thread(page_context.build_page_context, {**data, "course": course})),
+
             prewarm_audio=True
 
         )
@@ -879,6 +885,8 @@ async def api_dispatch_call_with_prefeed(request: Request, background_tasks: Bac
 
             source=data.get("source", "API_DISPATCH"),
 
+            **(await asyncio.to_thread(page_context.build_page_context, data)),
+
             prewarm_audio=True
 
         )
@@ -888,8 +896,6 @@ async def api_dispatch_call_with_prefeed(request: Request, background_tasks: Bac
         # 2. Dispatch the call now (off the event loop) so a carrier rejection such as
 
         #    kyc_not_verified is reported to the caller instead of being logged and lost.
-
-        import asyncio
 
         result = await asyncio.to_thread(
 
