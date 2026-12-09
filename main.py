@@ -633,7 +633,7 @@ async def new_lead_webhook(request: Request):
                 course = "Parents' Webinar: Pilot Career"
             if not call_objective:
                 call_objective = (
-                    "Engage parent/candidate regarding the live Parents' Webinar (Saturday 21 Nov 2:00 PM IST). "
+                    "Engage parent/candidate regarding the live Parents' Webinar (Saturday 12 Dec 2:00 PM IST). "
                     "Address any upfront questions on pilot training costs or eligibility, confirm their seat reservation at "
                     "airborneaviation.in/webinar (Rs. 21 registration), and ensure they receive the WhatsApp join link."
                 )

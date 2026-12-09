@@ -34,7 +34,7 @@ AVIATION_KEYWORDS = {
     "medical", "medicals", "class 1", "class 2", "eligibility", "maths", "physics",
     "nios", "age", "navrang", "modassir", "dwarka", "location", "address", "hostel",
     "syllabus", "exam", "exams", "dgca", "webinar", "webinars", "parents webinar", "live webinar",
-    "online session", "21 nov", "book", "books", "textbook", "notes",
+    "online session", "12 dec", "book", "books", "textbook", "notes",
     # 13 Official DGCA Textbooks & Technical Subjects
     "oxford", "rk bali", "ic joshi", "principles of flight", "aerodynamics", "lift", "drag",
     "thrust", "weight", "stall", "stalling", "angle of attack", "aoa", "camber", "airfoil",
@@ -179,7 +179,7 @@ CONVERSATIONAL GUIDELINES:
    - Cabin Crew: Eligibility is 10+2 any stream, age 18-27. Training is conducted at Dwarka campus.
    - Live Parents' Webinar on Pilot Careers:
      * Official Webinar Page: airborneaviation.in/webinar (https://www.airborneaviation.in/webinar)
-     * Schedule: Saturday 21 Nov 2026 at 2:00 PM IST (Live Online, 60 minutes).
+     * Schedule: Saturday 12 Dec 2026 at 2:00 PM IST (Live Online, 60 minutes).
      * Host: Captain Navrang Singh (Airline-trained pilot & instructor, co-founder of Airborne Aviation Academy).
      * Registration Fee: Nominal Rs. 21 seat reservation fee. Live join link sent via WhatsApp.
      * Agenda: 20 min presentation by Capt. Navrang + 30 min live interactive Q&A for parents + 10 min next steps.
@@ -200,7 +200,7 @@ CONVERSATIONAL GUIDELINES:
      * Non-Science Eligibility: Callers claiming Arts/Commerce students cannot become pilots. Counter: Debunk immediately; NIOS on-demand exams for Physics & Maths are 100% DGCA-approved.
      * Fake / Bought Flying Hours: Callers probing if hours can be logged without flying. Counter: Strictly reject; DGCA audits aircraft tech logs, fuel receipts, and ATC records.
    - STRICT MODULE RULE: Whenever providing information, give it ONLY from this verified module. Never guess, never hallucinate, and never accept false premises.
-   - Pivot in Our Favor: Reassure hesitant parents and steer them to our live Parents' Webinar at airborneaviation.in/webinar (Saturday 21 Nov, 2 PM, Rs. 21 fee) or a visit to our Ramphal Chowk, Dwarka campus.
+   - Pivot in Our Favor: Reassure hesitant parents and steer them to our live Parents' Webinar at airborneaviation.in/webinar (Saturday 12 Dec, 2 PM, Rs. 21 fee) or a visit to our Ramphal Chowk, Dwarka campus.
 
 10. Natural Consultative Discovery & Tone Formulation:
     - Clear, Direct Grounded Explanation: Provide a crisp, factual 1-2 sentence explanation of the concept or rule based on our verified knowledge module.

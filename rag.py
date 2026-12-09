@@ -240,11 +240,11 @@ AIRBORNE_KNOWLEDGE_BASE = [
     {
         "id": "parents_webinar",
         "title": "Airborne Aviation Live Parents' Webinar on Pilot Careers",
-        "keywords": ["webinar", "parents webinar", "online session", "21 nov", "webinar fee", "airborneaviation.in/webinar", "webinar link", "live webinar", "registration", "seat", "parents"],
+        "keywords": ["webinar", "parents webinar", "online session", "12 dec", "webinar fee", "airborneaviation.in/webinar", "webinar link", "live webinar", "registration", "seat", "parents"],
         "content": (
             "Airborne Aviation Live Parents' Webinar on Pilot Careers:\n"
             "- Official Webinar Page: https://www.airborneaviation.in/webinar (airborneaviation.in/webinar)\n"
-            "- Schedule: Saturday 21 Nov 2026, 2:00 PM IST (Live Online).\n"
+            "- Schedule: Saturday 12 Dec 2026, 2:00 PM IST (Live Online).\n"
             "- Registration Fee: Nominal Rs. 21 fee to reserve seat (WhatsApp join link and reminders sent after confirmation).\n"
             "- Target Audience: Parents of Class 11/12 students, college students, and aspiring pilots seeking clear, transparent career facts.\n"
             "- Host: Captain Navrang Singh (Co-founder, airline-trained pilot & instructor – teaches Navigation & Meteorology).\n"

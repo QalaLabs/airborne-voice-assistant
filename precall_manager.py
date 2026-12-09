@@ -69,7 +69,7 @@ AIRBUS A320 SIMULATOR FLIGHT SESSIONS:
     "webinar": """
 PARENTS' WEBINAR: PILOT CAREER (LIVE ONLINE):
 - Official Page: airborneaviation.in/webinar (https://www.airborneaviation.in/webinar)
-- Schedule: Saturday 21 Nov 2026, 2:00 PM IST (Live Online).
+- Schedule: Saturday 12 Dec 2026, 2:00 PM IST (Live Online).
 - Registration Fee: Just Rs. 21 nominal fee to reserve a seat (WhatsApp join link sent upon confirmation).
 - Host: Capt. Navrang Singh (Co-founder, airline-trained pilot & chief flight instructor).
 - Format: 60 minutes total (20 min talk by Capt. Navrang, 30 min live interactive Q&A for parents, 10 min next steps & fee roadmap).
@@ -452,7 +452,7 @@ CORE CONVERSATIONAL PRINCIPLES:
    - Junior Counselor Role: You handle initial incoming and outbound queries. Keep responses sharp, factual, and actively mould the conversation in Airborne Aviation's favor.
    - Trick Question Detection: Callers will test, fool, or probe with trick questions (guarantees, shortcuts, skipping medicals). Distinguish trick questions from real doubts.
    - Strictly answer ONLY from this verified module. Never guess or adopt false premises.
-   - Steer doubtful parents to the live Parents' Webinar at airborneaviation.in/webinar (Rs. 21 fee, Saturday 21 Nov 2 PM IST) or a campus visit.
+   - Steer doubtful parents to the live Parents' Webinar at airborneaviation.in/webinar (Rs. 21 fee, Saturday 12 Dec 2 PM IST) or a campus visit.
 
 9. Natural Consultative Discovery & Tone Formulation:
    - Clear Grounded Explanation: Provide a crisp 1-2 sentence factual explanation grounded strictly in the verified module.
@@ -546,7 +546,7 @@ INBOUND CONVERSATIONAL DIRECTIVES:
 - Eyesight (only if asked): Under 50 chars — "Specs allowed hain. 6/6 with glasses valid hai." / "Glasses are allowed; 6/6 with correction is valid."
 - CPL Holders: If caller already has a CPL, discuss Airbus A320 Type Rating & airline prep in Dwarka.
 - Cabin Crew: 10+2 any stream, age 18-27, height 155cm+ (female) / 170cm+ (male).
-- Parents' Webinar: Live online Saturday 21 Nov at 2:00 PM IST with Capt. Navrang. Registration is Rs. 21 at airborneaviation.in/webinar.
+- Parents' Webinar: Live online Saturday 12 Dec at 2:00 PM IST with Capt. Navrang. Registration is Rs. 21 at airborneaviation.in/webinar.
 - Location: Ramphal Chowk, Sector 7, Dwarka, New Delhi. Only share location details when requested.
 ================================================================================
 """
@@ -639,7 +639,7 @@ CRITICAL CONVERSATIONAL RULES FOR THIS LEAD:
                 "- CRITICAL - WEBINAR LEAD DIRECTIVE:\n"
                 "  * Candidate/parent registered or inquired for the live Parents' Webinar on Pilot Careers.\n"
                 "  * Official Webinar Page: airborneaviation.in/webinar (https://www.airborneaviation.in/webinar)\n"
-                "  * Schedule: Saturday 21 Nov 2026, 2:00 PM IST (Live Online, 60 mins: 20m talk, 30m live Q&A with Capt. Navrang, 10m next steps).\n"
+                "  * Schedule: Saturday 12 Dec 2026, 2:00 PM IST (Live Online, 60 mins: 20m talk, 30m live Q&A with Capt. Navrang, 10m next steps).\n"
                 "  * Seat reservation fee: Rs. 21 only. Join link is sent directly to their WhatsApp upon registration.\n"
                 "  * Always direct them to airborneaviation.in/webinar if they need to complete registration, submit questions in advance, or check event timing.\n"
                 "  * Answer any immediate doubts they have about pilot career stages, costs, eligibility, or the webinar agenda in 1-2 crisp sentences.\n"

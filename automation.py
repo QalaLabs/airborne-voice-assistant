@@ -171,7 +171,7 @@ def trigger_dropoff_recovery(phone: str, lead_name: str = "Future Pilot", is_web
             f"It seems our call got disconnected. You had shown interest in our live Parents' Webinar on pilot careers.\n\n"
             f"Here is your official seat reservation link:\n"
             f"👉 https://www.airborneaviation.in/webinar\n\n"
-            f"Schedule: Saturday 21 Nov 2026, 2:00 PM IST (Live Online with Capt. Navrang). Looking forward to seeing you online! ✈️"
+            f"Schedule: Saturday 12 Dec 2026, 2:00 PM IST (Live Online with Capt. Navrang). Looking forward to seeing you online! ✈️"
         )
     else:
         message = (
@@ -256,7 +256,7 @@ def trigger_post_call_automations(
             f"Hi {clean_name}! Thank you for speaking with Captain Navrang at Airborne Aviation Academy.\n\n"
             f"Here is your link to reserve your seat for the upcoming live Parents' Webinar on pilot careers:\n"
             f"👉 https://www.airborneaviation.in/webinar\n\n"
-            f"Schedule: Saturday 21 Nov 2026, 2:00 PM IST (Live Online)\n"
+            f"Schedule: Saturday 12 Dec 2026, 2:00 PM IST (Live Online)\n"
             f"Registration fee is just Rs. 21 to hold your seat, and your join link is sent directly via WhatsApp.\n\n"
             f"Looking forward to seeing you and your parents online! Clear skies! ✈️"
         )
