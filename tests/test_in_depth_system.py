@@ -188,7 +188,7 @@ class OutgoingCallingTests(unittest.TestCase):
             self.assertIn("kyc_not_verified", res.json().get("error", ""))
 
     def test_calling_window_hours_enforcement(self):
-        """Test calling hours constraint (09:00 to 19:00 IST)."""
+        """Test TRAI calling hours constraint (09:00 to 21:00 IST)."""
         ist = scheduler.IST
         # 11:30 AM IST (inside window)
         dt_inside = datetime(2026, 10, 18, 11, 30, tzinfo=ist)
@@ -198,9 +198,9 @@ class OutgoingCallingTests(unittest.TestCase):
         dt_early = datetime(2026, 10, 18, 7, 45, tzinfo=ist)
         self.assertFalse(scheduler.in_call_window(dt_early))
 
-        # 19:00 IST is the first closed minute; 18:59 is still open
-        self.assertFalse(scheduler.in_call_window(datetime(2026, 10, 18, 19, 0, tzinfo=ist)))
-        self.assertTrue(scheduler.in_call_window(datetime(2026, 10, 18, 18, 59, tzinfo=ist)))
+        # 21:00 IST is the first closed minute; 20:59 is still open
+        self.assertFalse(scheduler.in_call_window(datetime(2026, 10, 18, 21, 0, tzinfo=ist)))
+        self.assertTrue(scheduler.in_call_window(datetime(2026, 10, 18, 20, 59, tzinfo=ist)))
 
         # 21:15 PM IST (after window)
         dt_late = datetime(2026, 10, 18, 21, 15, tzinfo=ist)
@@ -382,7 +382,7 @@ class LatencyBenchmarkTests(unittest.TestCase):
         """In-memory keyword RAG search must retrieve ground truth context in under 5ms."""
         t0 = time.perf_counter()
         for _ in range(20):
-            context = rag.query_rag("CPL ground school fee and batch dates", limit=2)
+            context = rag.search_local_knowledge("CPL ground school fee and batch dates", top_k=2)
             self.assertTrue(len(context) > 0)
         t1 = time.perf_counter()
         avg_retrieval_ms = ((t1 - t0) / 20) * 1000

@@ -119,14 +119,19 @@ class TestAirborneAssistantFlow(unittest.TestCase):
         """
         Tests that call tasks are successfully scheduled.
         """
+        from unittest.mock import patch
         scheduler.init_scheduler()
-        job_id = scheduler.schedule_outbound_call(
-            lead_name="Test Pilot",
-            lead_phone="+919876543210",
-            delay_seconds=5
-        )
-        self.assertIsNotNone(job_id)
-        if scheduler.scheduler:
+        with patch.object(scheduler, "in_call_window", return_value=True):
+            result = scheduler.schedule_outbound_call(
+                lead_name="Test Pilot",
+                lead_phone="+919876543210",
+                delay_seconds=5
+            )
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result.get("status"), "scheduled")
+        job_id = result.get("job_id")
+        self.assertIsInstance(job_id, str)
+        if scheduler.scheduler and job_id:
             scheduler.scheduler.remove_job(job_id)
 
     def test_inbound_call_context_resolution(self):

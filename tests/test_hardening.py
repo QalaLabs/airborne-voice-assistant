@@ -27,7 +27,8 @@ class SchedulerEligibilityTests(unittest.TestCase):
         ist = scheduler.IST
         self.assertTrue(scheduler.in_call_window(datetime(2026, 10, 15, 10, 0, tzinfo=ist)))
         self.assertFalse(scheduler.in_call_window(datetime(2026, 10, 15, 8, 59, tzinfo=ist)))
-        self.assertFalse(scheduler.in_call_window(datetime(2026, 10, 15, 20, 0, tzinfo=ist)))
+        self.assertTrue(scheduler.in_call_window(datetime(2026, 10, 15, 20, 59, tzinfo=ist)))
+        self.assertFalse(scheduler.in_call_window(datetime(2026, 10, 15, 21, 0, tzinfo=ist)))
         reopen = scheduler.next_window_open(datetime(2026, 10, 15, 21, 0, tzinfo=ist))
         self.assertEqual((reopen.day, reopen.hour), (16, 9))
 
@@ -40,7 +41,7 @@ class SchedulerEligibilityTests(unittest.TestCase):
     def test_job_dials_eligible_lead_in_window(self):
         with patch.object(scheduler.supabase_client, "get_lead_by_phone", return_value={"status": "NEW"}), \
              patch.object(scheduler, "in_call_window", return_value=True), \
-             patch.object(scheduler.telephony, "make_outbound_call", return_value=True) as dial:
+             patch.object(scheduler.telephony, "dispatch_outbound_call", return_value={"ok": True, "status": "QUEUED"}) as dial:
             scheduler.trigger_call_job("X", "+919000000001")
             dial.assert_called_once()
 
